@@ -130,3 +130,7 @@ If you don't pass `--config`, the script uses the `DEFAULT_HEARTBEATS` list near
 | Bus errors, or the adapter stops sending | The bitrate matches the other devices, and at least one other device is on the bus. A lone adapter has nothing to acknowledge its messages and will report errors. |
 | `gs_usb` won't open | Give a number for `-c` (`0`, `1`, …), not a COM port. |
 | A message with more than 8 bytes is rejected | The script supports standard CAN only, not CAN FD. |
+
+## License
+
+Released under the MIT License. See [LICENSE](LICENSE).
