@@ -9,6 +9,7 @@ Built on python-can, so it works with most USB adapters:
   kvaser   - Kvaser Leaf etc. (channel 0)
   ixxat    - IXXAT USB-to-CAN (channel 0)
   vector   - Vector VN16xx (channel 0)
+  socketcan - Linux kernel CAN interfaces (channel can0, vcan0)
   virtual  - no hardware, for testing
 
 Install:  pip install python-can           (add pyserial for slcan)
@@ -22,10 +23,25 @@ Examples:
 import argparse
 import json
 import sys
+import threading
 import time
+import warnings
 from dataclasses import dataclass, field
 
 import can
+
+# On socketcan, messages with a counter are sent from a Python thread instead of the
+# kernel's broadcast manager. python-can warns about that every run; it is expected here.
+warnings.filterwarnings("ignore", message="SocketcanBus falls back to a thread-based cyclic task")
+
+
+def _report_thread_error(args: threading.ExceptHookArgs) -> None:
+    """Print a send-task failure as one line instead of a full traceback."""
+    print(f"Error in {args.thread.name if args.thread else 'send task'}: {args.exc_value}",
+          file=sys.stderr)
+
+
+threading.excepthook = _report_thread_error
 
 # Default heartbeat set, used when no --config file is given.
 # Edit these, or put the same structure in a JSON file and pass --config.
@@ -158,7 +174,28 @@ def open_bus(args: argparse.Namespace) -> can.BusABC:
         kwargs["index"] = int(args.channel) if str(args.channel).isdigit() else 0
     if args.interface == "virtual":
         kwargs["receive_own_messages"] = True
+    if args.interface == "socketcan":
+        check_socketcan_up(args.channel)
+        # Lets --monitor show every message this script sends, like on the other interfaces
+        kwargs["receive_own_messages"] = True
     return can.Bus(**kwargs)
+
+
+def check_socketcan_up(channel: str) -> None:
+    """Fail early if a Linux CAN interface exists but is down: sends would fail silently."""
+    try:
+        with open(f"/sys/class/net/{channel}/flags", encoding="ascii") as f:
+            flags = int(f.read().strip(), 16)
+    except (OSError, ValueError):
+        return  # interface missing or unreadable: python-can reports that itself
+    if not flags & 0x1:  # IFF_UP
+        raise OSError(f"{channel} is down. Bring it up first, e.g.: sudo ip link set {channel} up")
+
+
+def send_task_failed(task: can.broadcastmanager.CyclicSendTaskABC) -> bool:
+    """True if a thread-based periodic send task has stopped after an error."""
+    thread = getattr(task, "thread", None)
+    return thread is not None and not thread.is_alive()
 
 
 def main() -> int:
@@ -181,7 +218,9 @@ def main() -> int:
 
     tasks = []
     try:
-        print(f"Bus open: {bus.channel_info} @ {args.bitrate} bit/s")
+        rate = ("bitrate set with ip link" if args.interface == "socketcan"
+                else f"{args.bitrate} bit/s")
+        print(f"Bus open: {bus.channel_info} @ {rate}")
         for hb in heartbeats:
             modifier = hb.bump_counter if hb.counter_byte is not None else None
             task = bus.send_periodic(hb.to_message(), hb.period_s, modifier_callback=modifier)
@@ -200,6 +239,9 @@ def main() -> int:
                     print(msg)
             else:
                 time.sleep(0.2)
+            if any(send_task_failed(t) for t in tasks):
+                print("A heartbeat stopped sending after a CAN error - exiting.", file=sys.stderr)
+                return 1
     except KeyboardInterrupt:
         print("\nStopping...")
     except can.CanError as e:

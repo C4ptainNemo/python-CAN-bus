@@ -128,7 +128,7 @@ If you don't pass `--config`, the script uses the `DEFAULT_HEARTBEATS` list near
 
 ## Using it on Linux
 
-The script works the same way on Linux. It has been tested on Ubuntu with Python 3.10 and 3.14, using the `virtual` bus. Three things are different from Windows: how you install it, what the adapter is called, and where the bitrate is set.
+The script works the same way on Linux. It has been tested on Ubuntu with Python 3.10 and 3.14, using the `virtual` bus and a `vcan` interface. Three things are different from Windows: how you install it, what the adapter is called, and where the bitrate is set.
 
 ### Install
 
@@ -173,7 +173,7 @@ On Linux, the kernel has built-in drivers for most USB-to-CAN adapters. These in
 
 With `socketcan`, the script's `-b` option has no effect: the bus runs at whatever bitrate you set with `ip link` in step 2. To change the bitrate, run `sudo ip link set can0 down`, then repeat step 2.
 
-`--monitor` doesn't show the script's own messages on `socketcan`, only messages from other devices. To see everything on the bus, install `can-utils` (`sudo apt install can-utils`) and run `candump can0` in a second terminal.
+`--monitor` shows both the script's own messages and those from other devices. On a real bus, seeing the script's own messages in the monitor also confirms that another device acknowledged them. You can also watch the bus from a second terminal with `candump can0`, from the `can-utils` package (`sudo apt install can-utils`).
 
 ### Serial (slcan) adapters
 
@@ -193,21 +193,22 @@ sudo usermod -aG dialout $USER
 
 ### Testing without hardware: virtual CAN (vcan)
 
-Linux has a software CAN interface, `vcan`, that behaves like a real bus. It's useful for testing with `candump` alongside the script:
+Linux has a software CAN interface, `vcan`, that behaves like a real bus but needs no adapter:
 
 ```
 sudo modprobe vcan
 sudo ip link add dev vcan0 type vcan
 sudo ip link set vcan0 up
-./can_heartbeat.py -i socketcan -c vcan0
+./can_heartbeat.py -i socketcan -c vcan0 --monitor
 ```
 
-In another terminal, `candump vcan0` shows the messages. The `vcan0` interface goes away when the machine restarts. The `-i virtual` option from the examples above also works on Linux and needs no setup.
+Other programs, such as `candump vcan0`, can listen on `vcan0` at the same time. The `vcan0` interface goes away when the machine restarts. The `-i virtual` option from the examples above also works on Linux and needs no setup.
 
 ### Notes
 
 - `--list` prints a dozen or so warnings on Linux about adapter drivers that aren't installed. These are harmless. The `/dev/ttyS*` entries it lists are the machine's built-in serial ports, not CAN adapters. To find SocketCAN adapters, use `ip link show type can` instead.
-- An error mentioning "Network is down" means the `can0` interface hasn't been brought up (step 2 above).
+- If the interface exists but is down, the script stops straight away with an error that shows the command to bring it up.
+- If sending fails while the script is running (for example, the interface goes down), it prints the error and exits with code 1 instead of carrying on.
 
 ## Troubleshooting
 
