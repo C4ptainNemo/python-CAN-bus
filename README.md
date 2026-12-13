@@ -14,7 +14,10 @@ It is built on [python-can](https://python-can.readthedocs.io/), so it works wit
 | `kvaser` | Kvaser Leaf and similar | `0` |
 | `ixxat` | IXXAT USB-to-CAN | `0` |
 | `vector` | Vector VN16xx | `0` |
+| `socketcan` | Linux only: any adapter with a kernel driver (CANable/candleLight, PEAK, Kvaser and others) | `can0` |
 | `virtual` | No hardware, for testing | any name, e.g. `test` |
+
+The channel examples above are for Windows. On Linux, see [Using it on Linux](#using-it-on-linux).
 
 ## 1. Install
 
@@ -25,6 +28,8 @@ pip install -r requirements.txt
 ```
 
 This installs `python-can` and `pyserial`. PEAK, Kvaser, IXXAT and Vector adapters also need their maker's driver installed in Windows.
+
+On Linux, install into a virtual environment instead. See [Using it on Linux](#using-it-on-linux).
 
 ## 2. Find your adapter
 
@@ -120,6 +125,89 @@ If you don't pass `--config`, the script uses the `DEFAULT_HEARTBEATS` list near
 - **CANopen node 1** (`0x701`): a CANopen heartbeat for node 1. The ID is `0x700` plus the node number, and the single data byte is the node state: `0x05` operational, `0x7F` pre-operational, `0x04` stopped.
 - **ECU alive** (`0x100`): a generic heartbeat every 100 ms, with a counter in byte 0.
 - **Extended ID heartbeat** (`0x18FF1001`): an example of a 29-bit ID with 8 data bytes.
+
+## Using it on Linux
+
+The script works the same way on Linux. It has been tested on Ubuntu with Python 3.10 and 3.14, using the `virtual` bus. Three things are different from Windows: how you install it, what the adapter is called, and where the bitrate is set.
+
+### Install
+
+Ubuntu and Debian don't allow `pip install` into the system Python, so use a virtual environment:
+
+```
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+If `python3 -m venv` fails, install the missing package with `sudo apt install python3-venv` first.
+
+Once the environment is active, you can run the script directly:
+
+```
+./can_heartbeat.py -i socketcan -c can0
+```
+
+### Adapters with a kernel driver (most USB adapters)
+
+On Linux, the kernel has built-in drivers for most USB-to-CAN adapters. These include CANable and candleLight with candleLight firmware, PEAK PCAN-USB, and Kvaser. The adapter appears as a network interface called `can0` (or `can1`, and so on). Use the `socketcan` interface for these, not `gs_usb`, `pcan` or `kvaser`.
+
+1. Plug in the adapter and check that it appears:
+
+   ```
+   ip link show type can
+   ```
+
+2. Set the bitrate and bring the interface up:
+
+   ```
+   sudo ip link set can0 type can bitrate 250000
+   sudo ip link set can0 up
+   ```
+
+3. Run the script:
+
+   ```
+   ./can_heartbeat.py -i socketcan -c can0
+   ```
+
+With `socketcan`, the script's `-b` option has no effect: the bus runs at whatever bitrate you set with `ip link` in step 2. To change the bitrate, run `sudo ip link set can0 down`, then repeat step 2.
+
+`--monitor` doesn't show the script's own messages on `socketcan`, only messages from other devices. To see everything on the bus, install `can-utils` (`sudo apt install can-utils`) and run `candump can0` in a second terminal.
+
+### Serial (slcan) adapters
+
+A CANable or similar adapter with slcan firmware appears as a serial port, usually `/dev/ttyACM0` (sometimes `/dev/ttyUSB0`). Pass that as the channel:
+
+```
+./can_heartbeat.py -i slcan -c /dev/ttyACM0 -b 250000
+```
+
+For slcan adapters, `-b` does set the bitrate.
+
+Your user needs to be in the `dialout` group to open serial ports. If you get "Permission denied", run this, then log out and back in:
+
+```
+sudo usermod -aG dialout $USER
+```
+
+### Testing without hardware: virtual CAN (vcan)
+
+Linux has a software CAN interface, `vcan`, that behaves like a real bus. It's useful for testing with `candump` alongside the script:
+
+```
+sudo modprobe vcan
+sudo ip link add dev vcan0 type vcan
+sudo ip link set vcan0 up
+./can_heartbeat.py -i socketcan -c vcan0
+```
+
+In another terminal, `candump vcan0` shows the messages. The `vcan0` interface goes away when the machine restarts. The `-i virtual` option from the examples above also works on Linux and needs no setup.
+
+### Notes
+
+- `--list` prints a dozen or so warnings on Linux about adapter drivers that aren't installed. These are harmless. The `/dev/ttyS*` entries it lists are the machine's built-in serial ports, not CAN adapters. To find SocketCAN adapters, use `ip link show type can` instead.
+- An error mentioning "Network is down" means the `can0` interface hasn't been brought up (step 2 above).
 
 ## Troubleshooting
 
